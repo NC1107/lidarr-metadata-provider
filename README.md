@@ -48,7 +48,7 @@ Then point lidarr at it, same as the container version:
 ./switch.sh --lidarr http://localhost:8686 --api-key <key> --to http://localhost:5001/
 ```
 
-Every flag and `LMP_` environment variable works the same as in compose, so anything in `compose.yaml` carries over directly. Add `-dataset-refresh 72h` to keep the dataset current, `-fallback -contact you@example.com` for live musicbrainz lookups, or `-web` for the console at http://localhost:5001/ui. `curl http://localhost:5001/healthz` checks that it can answer from the dataset. Building a dataset from the musicbrainz dumps yourself instead of downloading one is also a plain binary (`go run ./cmd/pipeline`), see [docs/BUILDING.md](docs/BUILDING.md); pass `-dataset` pointing at the result and leave `-dataset-refresh` off.
+Every flag and `LMP_` environment variable works the same as in compose, so anything in `compose.yaml` carries over directly. Add `-addr :5002` (or `LMP_ADDR=:5002`) to listen on a different port, and pass `http://localhost:5002/` to `switch.sh` to match. Add `-dataset-refresh 72h` to keep the dataset current, `-fallback -contact you@example.com` for live musicbrainz lookups, or `-web` for the console at http://localhost:5001/ui. `curl http://localhost:5001/healthz` checks that it can answer from the dataset. Building a dataset from the musicbrainz dumps yourself instead of downloading one is also a plain binary (`go run ./cmd/pipeline`), see [docs/BUILDING.md](docs/BUILDING.md); pass `-dataset` pointing at the result and leave `-dataset-refresh` off.
 
 If you want it to start on boot and restart on failure like compose's `restart: unless-stopped`, wrap it in a systemd unit at `/etc/systemd/system/lidarr-metadata-provider.service`:
 
@@ -79,7 +79,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now lidarr-metadata-provider
 ```
 
-Put any extra flags on `ExecStart` (or `Environment=LMP_...` lines under `[Service]`), then `sudo systemctl restart lidarr-metadata-provider`. For a per-user service instead, drop `User=`, use paths in your home directory, save the unit to `~/.config/systemd/user/lidarr-metadata-provider.service` and use `systemctl --user` (`loginctl enable-linger` keeps it running when you're logged out).
+Put any extra flags on `ExecStart` (like `-addr :5002` to change the port, or `-fallback -contact ...`), or `Environment=LMP_...` lines under `[Service]`, then `sudo systemctl daemon-reload && sudo systemctl restart lidarr-metadata-provider` (and pass the new `--to` URL to `switch.sh` if you changed the port). For a per-user service instead, drop `User=`, use paths in your home directory, save the unit to `~/.config/systemd/user/lidarr-metadata-provider.service` and use `systemctl --user` (`loginctl enable-linger` keeps it running when you're logged out).
 
 ## What it needs
 
@@ -137,7 +137,7 @@ The compose file sets sensible defaults, so most people never touch these. If yo
 
 Every flag can also be set from the environment as `LMP_` plus the flag name in upper case with dashes as underscores (`LMP_DATASET_URL`, `LMP_FALLBACK`, ...). A flag on the command line wins. A value that doesn't parse (`LMP_DATASET_REFRESH=3d`, say) refuses to start rather than silently running with the default.
 
-- `-addr` (default `:5001`) - the address it listens on. Change the port if 5001 is taken.
+- `-addr` (default `:5001`, env `LMP_ADDR`) - the address it listens on. Change the port (`-addr :5002` or `LMP_ADDR=:5002`) if 5001 is taken; use `127.0.0.1:5002` to listen on localhost only. When you change it, point lidarr at the matching port (`./switch.sh ... --to http://localhost:5002/`), add `-addr` to your systemd `ExecStart` if you use one, or in compose just change the host side of `ports` (`"5002:5001"` needs no flag change).
 - `-dataset` - path to the dataset file it serves. In the container that's `/data/dataset.db`.
 - `-dataset-url` - where to grab the dataset if the file isn't there yet. Compose points it at the latest github release, so a fresh setup just works. Use https; a plain http url gets a warning, since the checksum only catches a truncated download, not a tampered one.
 - `-dataset-refresh` (e.g. `72h`) - off by default. When set, it checks `dataset-url` that often and swaps in a newer dataset when one is published, live, no restart. Opt-in because that's the ~8gb download landing on your schedule. Leave it off and you keep your first snapshot forever, which is fine if you mostly listen to older music. A downloaded dataset is verified and test-opened before it replaces the one you have, so a bad download leaves you on the one that works. Note that it also replaces a dataset you built yourself if the published one differs, so leave it off for a self-built dataset.
