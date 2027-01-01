@@ -27,6 +27,60 @@ Then point lidarr at it. `metadataSource` has no field in lidarr's ui, so `switc
 
 Your api key is in lidarr under Settings > General > Security. Run the same thing with `--revert` to go back to the cloud service. After first boot it works offline.
 
+## Running without Docker
+
+You can run the same server straight from source with Go 1.26 or newer (matching `go.mod`). The sqlite driver is pure Go, so no cgo or C compiler is needed. `switch.sh` needs `bash`, `curl` and `jq`.
+
+```
+git clone https://github.com/NC1107/lidarr-metadata-provider
+cd lidarr-metadata-provider
+go build -o lidarr-metadata-provider ./cmd/lidarr-metadata-provider
+./lidarr-metadata-provider \
+  -dataset ./data/dataset.db \
+  -dataset-url https://github.com/NC1107/lidarr-metadata-provider/releases/latest/download/dataset.db
+```
+
+Outside a container `-dataset` and `-dataset-url` are both empty by default, so pass both. On first start it downloads the dataset into `./data/dataset.db` (fetching and joining the release's parts and verifying the checksum before opening it) and then listens on `:5001`. Later starts see the file already there, skip the download and work offline.
+
+Then point lidarr at it, same as the container version:
+
+```
+./switch.sh --lidarr http://localhost:8686 --api-key <key> --to http://localhost:5001/
+```
+
+Every flag and `LMP_` environment variable works the same as in compose, so anything in `compose.yaml` carries over directly. Add `-dataset-refresh 72h` to keep the dataset current, `-fallback -contact you@example.com` for live musicbrainz lookups, or `-web` for the console at http://localhost:5001/ui. `curl http://localhost:5001/healthz` checks that it can answer from the dataset. Building a dataset from the musicbrainz dumps yourself instead of downloading one is also a plain binary (`go run ./cmd/pipeline`), see [docs/BUILDING.md](docs/BUILDING.md); pass `-dataset` pointing at the result and leave `-dataset-refresh` off.
+
+If you want it to start on boot and restart on failure like compose's `restart: unless-stopped`, wrap it in a systemd unit at `/etc/systemd/system/lidarr-metadata-provider.service`:
+
+```
+sudo useradd --system --home-dir /var/lib/lidarr-metadata-provider lidarr-metadata
+sudo install -d -o lidarr-metadata /var/lib/lidarr-metadata-provider
+sudo install -m 755 lidarr-metadata-provider /usr/local/bin/
+```
+
+```
+[Unit]
+Description=Lidarr metadata provider
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lidarr-metadata
+WorkingDirectory=/var/lib/lidarr-metadata-provider
+ExecStart=/usr/local/bin/lidarr-metadata-provider -dataset /var/lib/lidarr-metadata-provider/dataset.db -dataset-url https://github.com/NC1107/lidarr-metadata-provider/releases/latest/download/dataset.db
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```
+sudo systemctl daemon-reload
+sudo systemctl enable --now lidarr-metadata-provider
+```
+
+Put any extra flags on `ExecStart` (or `Environment=LMP_...` lines under `[Service]`), then `sudo systemctl restart lidarr-metadata-provider`. For a per-user service instead, drop `User=`, use paths in your home directory, save the unit to `~/.config/systemd/user/lidarr-metadata-provider.service` and use `systemctl --user` (`loginctl enable-linger` keeps it running when you're logged out).
+
 ## What it needs
 
 Measured on a running instance, not estimated:
