@@ -27,6 +27,29 @@ Then point lidarr at it. `metadataSource` has no field in lidarr's ui, so `switc
 
 Your api key is in lidarr under Settings > General > Security. Run the same thing with `--revert` to go back to the cloud service. After first boot it works offline.
 
+## Running without Docker
+
+You can run the same server straight from source with Go 1.26 or newer (matching `go.mod`). The sqlite driver is pure Go, so no cgo or C compiler is needed. `switch.sh` needs `bash`, `curl` and `jq`.
+
+```
+git clone https://github.com/NC1107/lidarr-metadata-provider
+cd lidarr-metadata-provider
+go build -o lidarr-metadata-provider ./cmd/lidarr-metadata-provider
+./lidarr-metadata-provider \
+  -dataset ./data/dataset.db \
+  -dataset-url https://github.com/NC1107/lidarr-metadata-provider/releases/latest/download/dataset.db
+```
+
+Outside a container `-dataset` and `-dataset-url` are both empty by default, so pass both. On first start it downloads the dataset into `./data/dataset.db` (fetching and joining the release's parts and verifying the checksum before opening it) and then listens on `:5001`. Later starts see the file already there, skip the download and work offline.
+
+Then point lidarr at it, same as the container version:
+
+```
+./switch.sh --lidarr http://localhost:8686 --api-key <key> --to http://localhost:5001/
+```
+
+Every flag and `LMP_` environment variable works the same as in compose, so anything in `compose.yaml` carries over directly. Add `-addr :5002` (or `LMP_ADDR=:5002`) to listen on a different port, and pass `http://localhost:5002/` to `switch.sh` to match. Add `-dataset-refresh 72h` to keep the dataset current, `-fallback -contact you@example.com` for live musicbrainz lookups, or `-web` for the console at http://localhost:5001/ui. `curl http://localhost:5001/healthz` checks that it can answer from the dataset. Building a dataset from the musicbrainz dumps yourself instead of downloading one is also a plain binary (`go run ./cmd/pipeline`), see [docs/BUILDING.md](docs/BUILDING.md); pass `-dataset` pointing at the result and leave `-dataset-refresh` off.
+
 ## What it needs
 
 Measured on a running instance, not estimated:
@@ -83,7 +106,7 @@ The compose file sets sensible defaults, so most people never touch these. If yo
 
 Every flag can also be set from the environment as `LMP_` plus the flag name in upper case with dashes as underscores (`LMP_DATASET_URL`, `LMP_FALLBACK`, ...). A flag on the command line wins. A value that doesn't parse (`LMP_DATASET_REFRESH=3d`, say) refuses to start rather than silently running with the default.
 
-- `-addr` (default `:5001`) - the address it listens on. Change the port if 5001 is taken.
+- `-addr` (default `:5001`, env `LMP_ADDR`) - the address it listens on. Change the port (`-addr :5002` or `LMP_ADDR=:5002`) if 5001 is taken; use `127.0.0.1:5002` to listen on localhost only. When you change it, point lidarr at the matching port (`./switch.sh ... --to http://localhost:5002/`), add `-addr` to your systemd `ExecStart` if you use one, or in compose just change the host side of `ports` (`"5002:5001"` needs no flag change).
 - `-dataset` - path to the dataset file it serves. In the container that's `/data/dataset.db`.
 - `-dataset-url` - where to grab the dataset if the file isn't there yet. Compose points it at the latest github release, so a fresh setup just works. Use https; a plain http url gets a warning, since the checksum only catches a truncated download, not a tampered one.
 - `-dataset-refresh` (e.g. `72h`) - off by default. When set, it checks `dataset-url` that often and swaps in a newer dataset when one is published, live, no restart. Opt-in because that's the ~8gb download landing on your schedule. Leave it off and you keep your first snapshot forever, which is fine if you mostly listen to older music. A downloaded dataset is verified and test-opened before it replaces the one you have, so a bad download leaves you on the one that works. Note that it also replaces a dataset you built yourself if the published one differs, so leave it off for a self-built dataset.
